@@ -15,7 +15,6 @@ import {
     ApplyUpdate,
     GetPendingReleaseNotes,
     MarkReleaseNotesSeen,
-    ShowUpdateModeNoticeOnce,
 } from "../wailsjs/go/main/App";
 import { kafka, updater } from "../wailsjs/go/models";
 import {
@@ -170,10 +169,17 @@ export default function App() {
     // us to show exactly once.
     const [updateInfo, setUpdateInfo] = useState<updater.UpdateInfo | null>(null);
     const [releaseNotes, setReleaseNotes] = useState<{ version: string; notes: string } | null>(null);
-    // Set when the silent startup auto-update was BLOCKED by the loop guard
-    // (5 non-converging attempts at the same target). We stop auto-applying and
-    // surface a small persistent badge instead; clicking it applies manually.
+    // Set when a newer build exists but the startup auto-update did not install
+    // it (unsupported OS, previous install failed, same version failed 3 times,
+    // download/verify failed). We surface a small persistent badge instead;
+    // clicking it installs manually. manualReason is the backend's "why not"
+    // (badge tooltip).
     const [manualUpdate, setManualUpdate] = useState<updater.UpdateInfo | null>(null);
+    const [manualReason, setManualReason] = useState("");
+    // Version being installed right now (startup auto-update or badge click).
+    // While set, the badge shows "installing…" and is disabled; the app quits
+    // shortly and the new version starts.
+    const [updateApplying, setUpdateApplying] = useState<string | null>(null);
 
     // Sidebar width — drag the splitter at its right edge to resize.
     const sidebar = useResizableWidth("kfc.sidebar.width", 260);
@@ -198,12 +204,12 @@ export default function App() {
     useEffect(() => { void refreshProfiles(); }, []);
 
     // Startup: show release notes from the previous update (if any), then run
-    // the GUARDED silent auto-update. AutoUpdate() checks GitHub and, if a newer
-    // build is available and the loop guard allows it, downloads + swaps in place
-    // and quits — the window closes and reopens on the new version on its own.
-    // The new binary shows the stashed release notes once on its next launch.
-    // If the guard trips (5 non-converging tries at the same target) it returns
-    // Blocked and we surface a small manual-update badge instead of looping.
+    // the startup auto-update. AutoUpdate() checks GitHub and, if a newer build
+    // is available, downloads it to %TEMP%, verifies it and hands off to the
+    // new exe (applying=true) — this window closes and the new version starts
+    // on its own, then shows the stashed release notes once.
+    // If it could not auto-install it returns blocked=true with a reason and we
+    // surface a small manual-update badge instead of looping.
     // The module-level autoApplyFired guard makes this fire exactly once even
     // under StrictMode's double-mount. The manual "check for update" button in
     // Settings still routes through the prompt dialog for explicit checks.
@@ -211,10 +217,6 @@ export default function App() {
         if (autoApplyFired) return;
         autoApplyFired = true;
         (async () => {
-            // One-time notice: auto-update changed to notify-only due to the
-            // corporate EDR policy. Fire-and-forget (native dialog, self-guarded
-            // to show once per install).
-            ShowUpdateModeNoticeOnce().catch(() => {});
             try {
                 const notes = await GetPendingReleaseNotes();
                 if (notes?.version) {
@@ -224,11 +226,15 @@ export default function App() {
                 // Non-fatal — skip the notes popup.
             }
             try {
-                // Notify-only update check: if a newer build exists, show a
-                // manual "download" pill. We never self-replace the running exe —
-                // endpoint security (EDR) quarantines self-updating binaries.
                 const r = await AutoUpdate();
-                if (r?.info?.available) setManualUpdate(r.info);
+                if (r?.applying) {
+                    const v = r.info?.latestVersion ?? "";
+                    setUpdateApplying(v);
+                    setToast(t(lang, "update.auto.toast", { latest: v }));
+                } else if (r?.info?.available) {
+                    setManualUpdate(r.info);
+                    setManualReason(r.reason ?? "");
+                }
             } catch {
                 // Network error / API hiccup — silently skip; retry next launch.
             }
@@ -610,21 +616,35 @@ export default function App() {
                 />
             )}
 
-            {/* Manual-update badge: shown only when the silent auto-update was
-                blocked by the loop guard. Clicking it applies the update the
-                normal (unguarded) way. Persistent until dismissed or applied. */}
-            {manualUpdate && (
+            {/* Update badge: "installing…" while an install is under way, or the
+                manual "update now" button when the startup auto-update did not
+                install (reason in the tooltip). Clicking installs the same way
+                the startup path does; on failure the backend opens the release
+                page and returns the reason, which we show as a toast. */}
+            {(updateApplying !== null || manualUpdate) && (
                 <button
+                    disabled={updateApplying !== null}
                     onClick={async () => {
+                        if (!manualUpdate) return;
+                        const v = manualUpdate.latestVersion ?? "";
+                        setUpdateApplying(v);
+                        setToast(t(lang, "update.auto.toast", { latest: v }));
                         try {
-                            setToast("브라우저에서 다운로드 페이지를 엽니다… " + (manualUpdate.latestVersion ?? ""));
-                            await ApplyUpdate(manualUpdate); // opens the GitHub release page (no self-replace)
-                            setManualUpdate(null);
+                            // Installs and quits; on failure opens the release page.
+                            await ApplyUpdate(manualUpdate);
+                            // Windows quits within ~2 s. If we are still here
+                            // (Linux: release page opened instead), restore the badge.
+                            window.setTimeout(() => setUpdateApplying(null), 5000);
                         } catch (e) {
-                            setToast(errString(e) || "다운로드 페이지 열기 실패");
+                            setUpdateApplying(null);
+                            setToast(t(lang, "update.failed", { err: errString(e) }));
                         }
                     }}
-                    title="브라우저에서 릴리스 페이지를 열어 새 버전을 직접 내려받습니다 (자동 교체 안 함)"
+                    title={
+                        updateApplying !== null
+                            ? t(lang, "update.applying.body")
+                            : (manualReason ? manualReason + "\n" : "") + t(lang, "update.manual.tooltip")
+                    }
                     style={{
                         position: "fixed",
                         right: 16,
@@ -636,11 +656,13 @@ export default function App() {
                         background: "var(--accent, #2d7ff9)",
                         color: "#fff",
                         fontSize: 12,
-                        cursor: "pointer",
+                        cursor: updateApplying !== null ? "default" : "pointer",
                         boxShadow: "0 2px 8px rgba(0,0,0,0.25)",
                     }}
                 >
-                    ⬆️ 새 버전 {manualUpdate.latestVersion} — 다운로드
+                    {updateApplying !== null
+                        ? "⏳ " + t(lang, "update.applying.badge", { latest: updateApplying })
+                        : "⬆️ " + t(lang, "update.manual.badge", { latest: manualUpdate?.latestVersion ?? "" })}
                 </button>
             )}
 
