@@ -471,7 +471,8 @@ function buildSectionsKo(): Section[] {
                     <ul>
                         <li>설치 순서: 새 exe를 임시 폴더(<M>%TEMP%\kafka-client-update\</M>)에 받아 크기·SHA-256을 확인 → 새 exe가 지금 앱이 닫히기를 기다렸다가 원래 <M>kafka-client.exe</M> 자리에 자기를 복사 → 새 버전 실행. 실행 중인 exe가 자기 파일을 고치지 않고, 별도 스크립트(cmd)도 쓰지 않습니다.</li>
                         <li>설치가 실패하면 원래 버전이 그대로 다시 켜지고, 그 실행에서는 자동 설치를 건너뜁니다. 같은 버전이 <b>3번</b> 실패하면 자동 설치를 멈춥니다.</li>
-                        <li>자동 설치를 하지 않은 경우(위 실패, 또는 Linux)에는 오른쪽 아래에 <b>⬆️ 새 버전 X — 지금 업데이트</b> 버튼이 뜹니다. 마우스를 올리면 자동 설치를 안 한 이유가 보이고, 누르면 같은 방식으로 설치합니다. 앱 안 설치가 안 되면 브라우저로 다운로드 페이지를 엽니다 (Linux는 늘 다운로드 페이지).</li>
+                        <li>자동 설치를 하지 않은 경우(위 실패, 또는 Linux)에는 오른쪽 아래에 <b>⬆️ 새 버전 X — 지금 업데이트</b> 버튼이 뜹니다. 마우스를 올리면 자동 설치를 안 한 이유가 보이고, 누르면 같은 방식으로 설치합니다. 앱 안 설치가 안 되면 브라우저로 다운로드 페이지를 엽니다. Linux·macOS에서는 버튼이 <b>⬆️ 새 버전 X — 다운로드</b>이고 누르면 늘 다운로드 페이지를 엽니다(앱은 그대로 켜져 있습니다).</li>
+                        <li>"설치 중…"이 보인 뒤 45초가 지나도 앱이 닫히지 않으면(종료가 막힌 경우) 설치는 일어나지 않은 것입니다. 버튼이 <b>업데이트가 끝나지 않았어요. 다시 눌러 주세요</b>로 다시 나타나니 다시 누르면 됩니다.</li>
                         <li>업데이트 직후 처음 켜질 때 <b>릴리즈 노트</b>가 한 번만 팝업됩니다 (확인을 누르면 두 번째부터는 안 뜸).</li>
                         <li><b>설정 → 업데이트 확인</b>으로 수동 체크하면, 이때는 설치 전에 한 번 묻는 다이얼로그가 뜹니다.</li>
                     </ul>
@@ -838,7 +839,8 @@ function buildSectionsEn(): Section[] {
                     <ul>
                         <li>How it installs: the new exe is downloaded to a temp folder (<M>%TEMP%\kafka-client-update\</M>) and its size and SHA-256 are checked → the new exe waits for the running app to close, then copies itself over the original <M>kafka-client.exe</M> → the new version starts. The running exe never modifies its own file, and no helper script (cmd) is used.</li>
                         <li>If the install fails, the original version starts again and skips auto-install for that run. After <b>3</b> failures on the same version, auto-install stops.</li>
-                        <li>When it did not auto-install (a failure above, or Linux), a <b>⬆️ New version X — update now</b> button appears at the bottom right. Hover it to see why it was not installed automatically; click it to install the same way. If the in-app install cannot run, it opens the download page in your browser (Linux always opens the download page).</li>
+                        <li>When it did not auto-install (a failure above, or Linux), a <b>⬆️ New version X — update now</b> button appears at the bottom right. Hover it to see why it was not installed automatically; click it to install the same way. If the in-app install cannot run, it opens the download page in your browser. On Linux and macOS the button reads <b>⬆️ New version X — download</b> and always opens the download page (the app keeps running).</li>
+                        <li>If the app has not closed 45 seconds after "Installing…" appeared (quitting was blocked), the install did not happen. The button comes back as <b>the update did not finish. Please click again</b> — just click it again.</li>
                         <li>The first time the freshly-updated binary runs, the <b>release notes</b> pop up once and only once (clicking OK dismisses them for good).</li>
                         <li><b>Settings → Check for update</b> does a manual check, and that path still asks before installing.</li>
                     </ul>

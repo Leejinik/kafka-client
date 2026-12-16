@@ -13,6 +13,7 @@ import {
     AutoUpdate,
     CheckForUpdate,
     ApplyUpdate,
+    UpdateInstallSupported,
     GetPendingReleaseNotes,
     MarkReleaseNotesSeen,
 } from "../wailsjs/go/main/App";
@@ -73,6 +74,11 @@ function TabPanel({ active, children }: { active: boolean; children: ReactNode }
 // even across React 18 StrictMode double-invokes of the mount effect. A second
 // AutoUpdate() call would re-check GitHub and could double-trigger the swap.
 let autoApplyFired = false;
+
+// If the app is still alive this long after an install started, quitting was
+// blocked (the installer waits 30 s, then gives up without changing anything)
+// — the backend allows another try after the same 45 s.
+const INSTALL_STUCK_MS = 45_000;
 
 function resolveTheme(pref: ThemePref): ResolvedTheme {
     if (pref === "system") {
@@ -180,6 +186,31 @@ export default function App() {
     // While set, the badge shows "installing…" and is disabled; the app quits
     // shortly and the new version starts.
     const [updateApplying, setUpdateApplying] = useState<string | null>(null);
+    // Windows installs in-app ("update now"); Linux/macOS only open the release
+    // page ("download") and keep running.
+    const [canInstall, setCanInstall] = useState(false);
+    // The last install did not finish (quit was blocked) → badge says so.
+    const [updateStuck, setUpdateStuck] = useState(false);
+    const installTimer = useRef<number | undefined>(undefined);
+    // The startup effect and the timer outlive the render they were made in;
+    // read the current language through a ref.
+    const langRef = useRef(lang);
+    langRef.current = lang;
+    // Mark an install as under way: the app quits in a moment. If it is still
+    // alive after INSTALL_STUCK_MS, quitting was blocked and the installer gave
+    // up without changing anything — bring the manual badge back and say so.
+    const showInstalling = (info: updater.UpdateInfo) => {
+        const v = info?.latestVersion ?? "";
+        setUpdateApplying(v);
+        setToast(t(langRef.current, "update.auto.toast", { latest: v }));
+        window.clearTimeout(installTimer.current);
+        installTimer.current = window.setTimeout(() => {
+            setUpdateApplying(null);
+            setManualUpdate(info);
+            setUpdateStuck(true);
+            setToast(t(langRef.current, "update.stuck"));
+        }, INSTALL_STUCK_MS);
+    };
 
     // Sidebar width — drag the splitter at its right edge to resize.
     const sidebar = useResizableWidth("kfc.sidebar.width", 260);
@@ -225,12 +256,11 @@ export default function App() {
             } catch {
                 // Non-fatal — skip the notes popup.
             }
+            try { setCanInstall(await UpdateInstallSupported()); } catch { /* keep false */ }
             try {
                 const r = await AutoUpdate();
                 if (r?.applying) {
-                    const v = r.info?.latestVersion ?? "";
-                    setUpdateApplying(v);
-                    setToast(t(lang, "update.auto.toast", { latest: v }));
+                    showInstalling(r.info);
                 } else if (r?.info?.available) {
                     setManualUpdate(r.info);
                     setManualReason(r.reason ?? "");
@@ -626,16 +656,24 @@ export default function App() {
                     disabled={updateApplying !== null}
                     onClick={async () => {
                         if (!manualUpdate) return;
-                        const v = manualUpdate.latestVersion ?? "";
-                        setUpdateApplying(v);
-                        setToast(t(lang, "update.auto.toast", { latest: v }));
+                        setUpdateStuck(false);
+                        if (!canInstall) {
+                            // Linux/macOS: only opens the release page; the app
+                            // keeps running and the badge stays.
+                            setToast(t(lang, "update.download.toast", { latest: manualUpdate.latestVersion ?? "" }));
+                            try {
+                                await ApplyUpdate(manualUpdate);
+                            } catch (e) {
+                                setToast(t(lang, "update.failed", { err: errString(e) }));
+                            }
+                            return;
+                        }
+                        showInstalling(manualUpdate);
                         try {
                             // Installs and quits; on failure opens the release page.
                             await ApplyUpdate(manualUpdate);
-                            // Windows quits within ~2 s. If we are still here
-                            // (Linux: release page opened instead), restore the badge.
-                            window.setTimeout(() => setUpdateApplying(null), 5000);
                         } catch (e) {
+                            window.clearTimeout(installTimer.current);
                             setUpdateApplying(null);
                             setToast(t(lang, "update.failed", { err: errString(e) }));
                         }
@@ -643,7 +681,9 @@ export default function App() {
                     title={
                         updateApplying !== null
                             ? t(lang, "update.applying.body")
-                            : (manualReason ? manualReason + "\n" : "") + t(lang, "update.manual.tooltip")
+                            : canInstall
+                                ? (manualReason ? manualReason + "\n" : "") + t(lang, "update.manual.tooltip")
+                                : t(lang, "update.manual.downloadTooltip")
                     }
                     style={{
                         position: "fixed",
@@ -662,7 +702,9 @@ export default function App() {
                 >
                     {updateApplying !== null
                         ? "⏳ " + t(lang, "update.applying.badge", { latest: updateApplying })
-                        : "⬆️ " + t(lang, "update.manual.badge", { latest: manualUpdate?.latestVersion ?? "" })}
+                        : "⬆️ " + t(lang,
+                            updateStuck ? "update.manual.stuck" : canInstall ? "update.manual.badge" : "update.manual.download",
+                            { latest: manualUpdate?.latestVersion ?? "" })}
                 </button>
             )}
 
