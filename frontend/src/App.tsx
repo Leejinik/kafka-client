@@ -22,6 +22,7 @@ import {
     WindowSetSize,
     WindowCenter,
     WindowSetAlwaysOnTop,
+    EventsOn,
 } from "../wailsjs/runtime";
 import { ContextMenu, ContextMenuItem } from "./components/ContextMenu";
 import { VerticalSplitter, useResizableWidth } from "./components/ResizableColumns";
@@ -204,12 +205,18 @@ export default function App() {
         setUpdateApplying(v);
         setToast(t(langRef.current, "update.auto.toast", { latest: v }));
         window.clearTimeout(installTimer.current);
-        installTimer.current = window.setTimeout(() => {
+        const giveUp = () => {
+            window.clearTimeout(installTimer.current);
+            offCancelled();
             setUpdateApplying(null);
             setManualUpdate(info);
             setUpdateStuck(true);
             setToast(t(langRef.current, "update.stuck"));
-        }, INSTALL_STUCK_MS);
+        };
+        // The backend stays open (and emits this) when the installer died before
+        // this app quit; otherwise the timer covers a quit that was blocked.
+        const offCancelled = EventsOn("update:cancelled", giveUp);
+        installTimer.current = window.setTimeout(giveUp, INSTALL_STUCK_MS);
     };
 
     // Sidebar width — drag the splitter at its right edge to resize.
